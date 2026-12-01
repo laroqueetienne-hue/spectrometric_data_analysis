@@ -1,8 +1,9 @@
 """
-Lecture des fichiers .txt du spectromètre.
+Lecture des fichiers .txt et .csv du spectromètre.
 
 Ce fichier contient toute la partie "technique" : il sait lire un fichier .txt,
-et regrouper tous les fichiers d'une mesure dans un seul tableau de nombres.
+un fichier .csv Thorlabs, et regrouper les fichiers d'une mesure dans un seul
+tableau de nombres.
 
 Si un jour le format des fichiers change, c'est CE fichier (et lui seul)
 qu'il faudra adapter.
@@ -48,9 +49,7 @@ def _lire_temps_integration(entete):
     return float("nan")
 
 
-def lire_fichier(chemin):
-    """Lit UN fichier .txt et renvoie :
-    (longueurs d'onde, intensités, date, temps d'intégration)."""
+def _lire_fichier_txt(chemin):
     texte = Path(chemin).read_text(encoding="utf-8", errors="replace")
 
     if MARQUEUR_DEBUT_DONNEES not in texte:
@@ -73,12 +72,73 @@ def lire_fichier(chemin):
     return nombres[:, 0], nombres[:, 1], _lire_date(entete), _lire_temps_integration(entete)
 
 
-def _convertir_dossier(dossier_mesure, fichiers_txt):
-    """Lit tous les .txt d'une mesure et les empile dans un grand tableau."""
+def _lire_fichier_csv(chemin):
+    lignes = Path(chemin).read_text(encoding="utf-8", errors="replace").splitlines()
+
+    try:
+        debut_donnees = lignes.index("[Data]")
+    except ValueError:
+        raise ValueError(f"Section [Data] introuvable dans {chemin}") from None
+
+    entete = {}
+    for ligne in lignes[:debut_donnees]:
+        if ligne.startswith("#") and ";" in ligne:
+            cle, valeur = ligne[1:].split(";", 1)
+            entete[cle] = valeur.strip()
+
+    fin_donnees = lignes[debut_donnees + 1 :]
+    if "[EndOfFile]" in fin_donnees:
+        fin_donnees = fin_donnees[: fin_donnees.index("[EndOfFile]")]
+
+    try:
+        nombres = np.array(
+            [
+                [float(valeur) for valeur in ligne.split(";")]
+                for ligne in fin_donnees
+                if ligne.strip()
+            ],
+            dtype=float,
+        )
+    except ValueError:
+        raise ValueError(f"Données illisibles dans {chemin}") from None
+
+    if nombres.size == 0 or nombres.ndim != 2 or nombres.shape[1] != 2:
+        raise ValueError(f"Données illisibles dans {chemin}")
+
+    date = ""
+    try:
+        date = datetime.strptime(
+            f"{entete['Date']} {entete['Time'][:6]}",
+            "%Y%m%d %H%M%S",
+        ).strftime("%Y-%m-%d %H:%M:%S")
+    except (KeyError, ValueError):
+        pass
+
+    try:
+        # Le CSV Thorlabs exprime ce temps en millisecondes; le tableau utilise des secondes.
+        temps_integration = float(entete["IntegrationTime"]) / 1000
+    except (KeyError, ValueError):
+        temps_integration = float("nan")
+
+    return nombres[:, 0], nombres[:, 1], date, temps_integration
+
+
+def lire_fichier(chemin):
+    """Lit un spectre .txt ou .csv et renvoie les données et métadonnées."""
+    chemin = Path(chemin)
+    if chemin.suffix.lower() == ".csv":
+        return _lire_fichier_csv(chemin)
+    if chemin.suffix.lower() == ".txt":
+        return _lire_fichier_txt(chemin)
+    raise ValueError(f"Format de fichier non pris en charge : {chemin}")
+
+
+def _convertir_dossier(dossier_mesure, fichiers):
+    """Lit les spectres d'une mesure et les empile dans un grand tableau."""
     longueurs_onde_ref = None
     liste_intensites, noms, dates, temps = [], [], [], []
 
-    for i, fichier in enumerate(fichiers_txt, start=1):
+    for i, fichier in enumerate(fichiers, start=1):
         try:
             lam, inten, date, tint = lire_fichier(fichier)
         except ValueError as erreur:
@@ -100,7 +160,7 @@ def _convertir_dossier(dossier_mesure, fichiers_txt):
         temps.append(tint)
 
         if i % 200 == 0:
-            print(f"    ... {i}/{len(fichiers_txt)} fichiers lus")
+            print(f"    ... {i}/{len(fichiers)} fichiers lus")
 
     if not liste_intensites:
         raise ValueError(f"Aucun fichier lisible dans {dossier_mesure}")
@@ -117,36 +177,46 @@ def _convertir_dossier(dossier_mesure, fichiers_txt):
 def charger_mesure(dossier_mesure, dossier_converties):
     """Renvoie les données d'une mesure (= un dossier de fichiers .txt).
 
-    - 1re fois : lit tous les .txt (lent) et sauvegarde une copie rapide
+    - 1re fois : lit tous les .txt et .csv (lent) et sauvegarde une copie rapide
       dans donnees/converties/<nom_mesure>.npz
     - Fois suivantes : relit directement la copie (quasi instantané),
-      sauf si des fichiers .txt ont été ajoutés, retirés ou modifiés.
+      sauf si des fichiers ont été ajoutés, retirés ou modifiés.
     """
     dossier_mesure = Path(dossier_mesure)
     dossier_converties = Path(dossier_converties)
     dossier_converties.mkdir(parents=True, exist_ok=True)
 
-    fichiers_txt = sorted(dossier_mesure.glob("*.txt"))
-    if not fichiers_txt:
-        raise ValueError(f"Aucun fichier .txt dans {dossier_mesure}")
+    fichiers = sorted(
+        fichier
+        for fichier in dossier_mesure.iterdir()
+        if fichier.is_file() and fichier.suffix.lower() in {".txt", ".csv"}
+    )
+    if not fichiers:
+        raise ValueError(f"Aucun fichier .txt ou .csv dans {dossier_mesure}")
 
     copie = dossier_converties / f"{dossier_mesure.name}.npz"
 
     # La copie rapide est-elle encore valable ?
     if copie.exists():
-        plus_recent_txt = max(f.stat().st_mtime for f in fichiers_txt)
-        if copie.stat().st_mtime >= plus_recent_txt:
+        plus_recent_fichier = max(f.stat().st_mtime for f in fichiers)
+        if copie.stat().st_mtime >= plus_recent_fichier:
             contenu = np.load(copie, allow_pickle=False)
             mesure = {cle: contenu[cle] for cle in contenu.files}
-            # Valable si elle a vu exactement le même nombre de fichiers .txt
-            if int(mesure["nb_fichiers_txt"]) == len(fichiers_txt):
+            nb_fichiers_cache = mesure.get(
+                "nb_fichiers", mesure.get("nb_fichiers_txt", np.array(-1))
+            )
+            # Vérifie aussi les noms pour détecter les remplacements à nombre constant.
+            if (
+                int(nb_fichiers_cache) == len(fichiers)
+                and set(mesure["fichiers"]) == {fichier.name for fichier in fichiers}
+            ):
                 print(f"    Copie rapide utilisée ({len(mesure['fichiers'])} spectres)")
                 mesure["nom"] = dossier_mesure.name
                 return mesure
 
-    print(f"    Lecture de {len(fichiers_txt)} fichiers .txt (un peu long)...")
-    mesure = _convertir_dossier(dossier_mesure, fichiers_txt)
-    mesure["nb_fichiers_txt"] = np.array(len(fichiers_txt))
+    print(f"    Lecture de {len(fichiers)} fichiers .txt/.csv (un peu long)...")
+    mesure = _convertir_dossier(dossier_mesure, fichiers)
+    mesure["nb_fichiers"] = np.array(len(fichiers))
     np.savez_compressed(copie, **mesure)
     mesure["nom"] = dossier_mesure.name
     return mesure

@@ -1,0 +1,11 @@
+# Donnees experimentales locales
+/donnees/brutes/*
+!/donnees/brutes/.gitkeep
+
+# Cache genere automatiquement a partir des fichiers bruts
+/donnees/converties/*
+!/donnees/converties/.gitkeep
+
+# Resultats regenerables
+/resultats/*
+!/resultats/.gitkeep

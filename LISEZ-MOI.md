@@ -17,17 +17,24 @@ tableau (ouvrable dans Excel) par mesure.
     projet_spectres/
     ├── config.json              réglages : quelles mesures, quels traitements
     ├── main.py                  le fichier à lancer
+    ├── .gitignore               exclut les données locales et les résultats
     ├── donnees/
-    │   ├── brutes/              VOS .txt : un sous-dossier par mesure
-    │   └── converties/          copies rapides créées automatiquement
-    ├── outils/lecture.py        sait lire les .txt du spectromètre
+    │   ├── brutes/              VOS .txt ou .csv, non suivis par Git
+    │   └── converties/          cache automatique, non suivi par Git
+    ├── outils/lecture.py        lit les fichiers .txt et .csv Thorlabs
     ├── traitements/             un fichier = un calcul
-    └── resultats/               graphes et tableaux produits
+    └── resultats/               graphes et tableaux, non suivis par Git
+
+Le code, la configuration et la documentation restent dans Git. Les mesures
+brutes, leur cache converti et les résultats restent dans les dossiers habituels
+sur votre ordinateur, mais ne sont pas ajoutés aux prochains commits. Les
+fichiers `.gitkeep` servent seulement à conserver ces dossiers vides dans Git.
 
 ## 3. Utilisation au quotidien
 
-1. Créez un sous-dossier par mesure dans `donnees/brutes/`
-   (ex. `donnees/brutes/mesure_air/`) et déposez-y les fichiers .txt.
+1. Après un clonage, copiez vos mesures dans `donnees/brutes/` et créez un
+   sous-dossier par mesure (ex. `donnees/brutes/mesure_air/`) contenant les
+   fichiers .txt.
 2. Lancez le projet complet dans le terminal :
 
        python lancer_projet.py
@@ -46,10 +53,19 @@ Vous pouvez aussi lancer les deux étapes séparément :
     python main.py
     python annoter_graphes.py
 
-La première fois, la lecture des .txt prend un peu de temps. Ensuite le
+Les spectres exportés en `.txt` (format spectromètre existant) et en `.csv`
+(format Thorlabs FTS) sont lus automatiquement, y compris dans un même dossier.
+La première fois, la lecture des fichiers prend un peu de temps. Ensuite le
 programme utilise une copie rapide (dans `donnees/converties/`). Si vous
-ajoutez, retirez ou modifiez des .txt, la copie est refaite automatiquement.
+ajoutez, retirez ou modifiez des fichiers `.txt` ou `.csv`, la copie est refaite
+automatiquement.
 Vous pouvez supprimer le dossier `converties` sans risque : il se recrée.
+Les chemins de `config.json` restent relatifs à la racine du projet. Il n'est
+donc pas nécessaire de modifier les scripts pour cette séparation.
+
+> Les données présentes dans ce dépôt sont conservées sur votre poste mais
+> retirées du suivi Git. Cette opération ne supprime pas les copies déjà
+> présentes dans l'historique des commits.
 
 ## 4. Le fichier config.json
 
@@ -85,8 +101,9 @@ continuent.
 
 ## 6. Ajouter de nouvelles données
 
-Ajoutez simplement des .txt dans un sous-dossier existant, ou créez un nouveau
-sous-dossier pour une nouvelle mesure. Rien d'autre à modifier.
+Ajoutez simplement des fichiers `.txt` ou `.csv` pris en charge dans un
+sous-dossier existant, ou créez un nouveau sous-dossier pour une nouvelle mesure.
+Rien d'autre à modifier.
 
 ## 7. Problèmes fréquents
 
